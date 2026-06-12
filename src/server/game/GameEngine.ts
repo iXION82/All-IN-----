@@ -324,7 +324,6 @@ export class GameEngine {
     this.state.forceShowdown = true;
 
     this.recordAction('force_showdown', playerId, betAmount);
-    this.emitEvent('force_showdown_announced', { playerId, playerName: p.name });
 
     // End betting immediately and go to showdown
     this.goToShowdown();

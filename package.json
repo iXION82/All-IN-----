@@ -6,6 +6,8 @@
     "dev": "tsx server.ts",
     "build": "next build",
     "start": "NODE_ENV=production tsx server.ts",
+    "backend:dev": "tsx server.backend.ts",
+    "backend:start": "NODE_ENV=production tsx server.backend.ts",
     "lint": "eslint"
   },
   "dependencies": {

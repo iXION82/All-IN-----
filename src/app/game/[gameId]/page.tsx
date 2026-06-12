@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, use, useRef } from 'react';
+import { useEffect, useState, use } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useGame } from '../../../hooks/useGame';
 import { getSocket } from '../../../lib/socket';

@@ -24,7 +24,6 @@ interface GameUIState {
   matchNumber: number;
   matchHistory: MatchResult[];
   gameOverWinner: { id: string; name: string } | null;
-  forceShowdownAnnouncement: { playerId: string; playerName: string } | null;
   foldedHands: Record<string, Card[]>;
 }
 
@@ -48,7 +47,6 @@ const initialState: GameUIState = {
   matchNumber: 0,
   matchHistory: [],
   gameOverWinner: null,
-  forceShowdownAnnouncement: null,
   foldedHands: {},
 };
 
@@ -130,10 +128,6 @@ export function GameProvider({ children }: { children: ReactNode }) {
     socket.on('tie_break_needed', onTieBreakNeeded);
     socket.on('game_over_final', onGameOverFinal);
     socket.on('rejoin_success', onRejoinSuccess);
-    socket.on('force_showdown_announced', (data: { playerId: string; playerName: string }) => {
-      setState(s => ({ ...s, forceShowdownAnnouncement: data }));
-      setTimeout(() => setState(s => ({ ...s, forceShowdownAnnouncement: null })), 2500);
-    });
 
     return () => {
       socket.off('connect', onConnect);
@@ -146,7 +140,6 @@ export function GameProvider({ children }: { children: ReactNode }) {
       socket.off('tie_break_needed', onTieBreakNeeded);
       socket.off('game_over_final', onGameOverFinal);
       socket.off('rejoin_success', onRejoinSuccess);
-      socket.off('force_showdown_announced');
     };
   }, []);
 

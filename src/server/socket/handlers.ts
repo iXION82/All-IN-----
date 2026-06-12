@@ -1,7 +1,6 @@
 import { Server, Socket } from 'socket.io';
 import { GameEngine } from '../game/GameEngine';
 import { createPublicPlayer, getChipTotal } from '../../types/game';
-import GameModel from '../db/models/Game';
 
 // In-memory store for active games (until saved to DB on completion)
 const activeGames = new Map<string, GameEngine>();
