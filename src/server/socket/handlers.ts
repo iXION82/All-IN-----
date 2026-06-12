@@ -1,6 +1,6 @@
 import { Server, Socket } from 'socket.io';
 import { GameEngine } from '../game/GameEngine';
-import { createPublicPlayer } from '../../types/game';
+import { createPublicPlayer, getChipTotal } from '../../types/game';
 import GameModel from '../db/models/Game';
 
 // In-memory store for active games (until saved to DB on completion)
@@ -25,6 +25,8 @@ export function registerSocketHandlers(io: Server, socket: Socket) {
       currentRound: state.currentRound,
       currentBet: state.currentBetAmount,
       currentTurnId: state.turnOrder[state.currentTurnIndex] || null,
+      matchNumber: game.getMatchNumber(),
+      matchHistory: game.getMatchHistory(),
     });
 
     // Send private info to each player
@@ -80,6 +82,36 @@ export function registerSocketHandlers(io: Server, socket: Socket) {
     });
   });
 
+  socket.on('rejoin_game', ({ gameId, playerName }) => {
+    const upperGameId = gameId.toUpperCase();
+    try {
+      const game = activeGames.get(upperGameId);
+      if (!game) {
+        socket.emit('game_error', { message: 'Game not found' });
+        return;
+      }
+
+      const oldId = game.rejoinGame(socket.id, playerName);
+      if (oldId) {
+        socket.join(upperGameId);
+        socket.emit('rejoin_success', { gameId: upperGameId });
+        broadcastGameState(upperGameId);
+      } else {
+        // No matching player found — try joining as new (only works in lobby)
+        const state = game.getState();
+        if (state.phase === 'lobby') {
+          game.joinGame(socket.id, playerName);
+          socket.join(upperGameId);
+          broadcastGameState(upperGameId);
+        } else {
+          socket.emit('game_error', { message: 'Cannot rejoin: no matching player found' });
+        }
+      }
+    } catch (err: any) {
+      socket.emit('game_error', { message: err.message });
+    }
+  });
+
   socket.on('start_game', ({ gameId }) => {
     handleAction(gameId, (game) => game.startGame(socket.id));
   });
@@ -96,6 +128,18 @@ export function registerSocketHandlers(io: Server, socket: Socket) {
     handleAction(gameId, (game) => game.forceShowdown(socket.id, chips));
   });
 
+  socket.on('all_in', ({ gameId }) => {
+    handleAction(gameId, (game) => {
+      const state = game.getState();
+      const player = state.players.find(p => p.id === socket.id);
+      if (!player) throw new Error('Player not found');
+      // Bet their entire remaining stack
+      const allChips = { ...player.chips };
+      const totalAmount = allChips.green*10 + allChips.blue*25 + allChips.red*50 + allChips.black*100;
+      game.placeBet(socket.id, totalAmount, allChips);
+    });
+  });
+
   socket.on('draw_card', ({ gameId }) => {
     handleAction(gameId, (game) => game.drawCard(socket.id));
     // We need to coordinate drawing phase end here.
@@ -108,9 +152,11 @@ export function registerSocketHandlers(io: Server, socket: Socket) {
   });
   
   socket.on('admin_end_draw_phase', ({ gameId }) => {
-    // A hack for the client to tell the server everyone is done drawing
-    // In production, the server should track this exactly.
     handleAction(gameId, (game) => game.endDrawPhase());
+  });
+
+  socket.on('next_match', ({ gameId }) => {
+    handleAction(gameId, (game) => game.startNextMatch());
   });
 
   // Handle disconnect

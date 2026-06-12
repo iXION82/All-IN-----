@@ -7,19 +7,20 @@ import { useRouter } from 'next/navigation';
 interface ShowdownResultsProps {
   results: ShowdownResult;
   onClose: () => void;
+  onNextMatch: () => void;
 }
 
-export function ShowdownResults({ results, onClose }: ShowdownResultsProps) {
+export function ShowdownResults({ results, onClose, onNextMatch }: ShowdownResultsProps) {
   const router = useRouter();
 
-  // Find overall winner (rank 1 of Main Pot usually, but we can just use rankings[0] since they are sorted)
+  // Find overall winner (rank 1)
   const winner = results.rankings[0];
 
   return (
     <div className="fixed inset-0 z-[100] bg-neutral-950/90 backdrop-blur-lg flex items-center justify-center p-4 overflow-y-auto">
       <div className="bg-neutral-900 border border-neutral-800 rounded-3xl max-w-4xl w-full p-8 shadow-2xl relative animate-in fade-in zoom-in duration-500">
         
-        {/* Confetti or glow behind winner */}
+        {/* Glow behind winner */}
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[80%] h-64 bg-amber-500/20 rounded-full blur-[100px] pointer-events-none"></div>
 
         <div className="text-center mb-8 relative z-10">
@@ -32,7 +33,7 @@ export function ShowdownResults({ results, onClose }: ShowdownResultsProps) {
         </div>
 
         {/* Pots Breakdown */}
-        <div className="flex justify-center gap-4 mb-8">
+        <div className="flex justify-center gap-4 mb-8 flex-wrap">
           {results.potAwards.map((award, idx) => (
             <div key={idx} className="bg-neutral-950 border border-emerald-900/50 rounded-xl p-4 text-center min-w-[150px]">
               <div className="text-emerald-500/70 text-xs font-bold uppercase tracking-widest mb-1">
@@ -45,7 +46,7 @@ export function ShowdownResults({ results, onClose }: ShowdownResultsProps) {
         </div>
 
         {/* Rankings Breakdown */}
-        <div className="space-y-4">
+        <div className="space-y-4 max-h-[40vh] overflow-y-auto pr-2">
           {results.rankings.map((playerScore, idx) => (
             <div 
               key={playerScore.playerId} 
@@ -99,9 +100,15 @@ export function ShowdownResults({ results, onClose }: ShowdownResultsProps) {
           </button>
           <button 
             onClick={onClose}
-            className="px-8 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition-colors"
+            className="px-8 py-3 bg-neutral-700 hover:bg-neutral-600 text-white font-bold rounded-xl transition-colors"
           >
             View Board
+          </button>
+          <button 
+            onClick={onNextMatch}
+            className="px-8 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition-colors shadow-[0_0_15px_rgba(5,150,105,0.3)]"
+          >
+            Next Match →
           </button>
         </div>
       </div>

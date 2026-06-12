@@ -9,6 +9,8 @@ import { CommunityCards } from '../../../components/CommunityCards';
 import { PotDisplay } from '../../../components/PotDisplay';
 import { BettingControls } from '../../../components/BettingControls';
 import { ShowdownResults } from '../../../components/ShowdownResults';
+import { MatchHistory } from '../../../components/MatchHistory';
+import { PlayerStats } from '../../../components/PlayerStats';
 
 export default function GameRoom({ params }: { params: Promise<{ gameId: string }> }) {
   const resolvedParams = use(params);
@@ -18,6 +20,7 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
   
   const [hasJoined, setHasJoined] = useState(false);
   const [showResultsModal, setShowResultsModal] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const socket = getSocket();
 
   // Handle joining: only join if we arrived via "Join a Game" flow (has ?name= param)
@@ -27,12 +30,25 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
     if (nameFromUrl && !hasJoined && state.isConnected) {
       actions.joinGame(resolvedParams.gameId, nameFromUrl);
       setHasJoined(true);
-      // Clean the URL
       router.replace(`/game/${resolvedParams.gameId}`);
     }
   }, [nameFromUrl, hasJoined, state.isConnected, resolvedParams.gameId, actions, router]);
 
+  // Auto-rejoin on refresh: no ?name= param, but we have a saved name in localStorage
+  useEffect(() => {
+    if (!nameFromUrl && !hasJoined && state.isConnected) {
+      actions.rejoinGame(resolvedParams.gameId);
+      setHasJoined(true);
+    }
+  }, [nameFromUrl, hasJoined, state.isConnected, resolvedParams.gameId, actions]);
+
+  // Show results modal whenever new showdown results arrive
+  useEffect(() => {
+    if (state.showdownResults) setShowResultsModal(true);
+  }, [state.showdownResults]);
+
   const myPlayer = state.players.find(p => p.id === socket?.id);
+  const isSpectator = myPlayer && myPlayer.chipTotal === 0 && state.phase !== 'lobby';
 
   // Loading state
   if (!state.isConnected) {
@@ -63,11 +79,43 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
     );
   }
 
+  // GAME OVER VIEW
+  if (state.phase === 'game_over') {
+    return (
+      <div className="min-h-screen bg-neutral-950 text-white flex items-center justify-center p-4">
+        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-amber-600/30 rounded-full blur-[128px]"></div>
+          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-emerald-600/20 rounded-full blur-[128px]"></div>
+        </div>
+
+        <div className="z-10 w-full max-w-xl bg-neutral-900/80 backdrop-blur-md border border-amber-500/30 rounded-3xl p-10 shadow-2xl text-center space-y-6">
+          <div className="text-6xl">👑</div>
+          <h1 className="text-5xl font-black bg-gradient-to-br from-amber-300 to-amber-600 bg-clip-text text-transparent">
+            GAME OVER
+          </h1>
+          <p className="text-neutral-400 text-lg">
+            {state.gameOverWinner?.name || 'Unknown'} takes it all!
+          </p>
+          <div className="bg-neutral-950 border border-amber-500/20 rounded-2xl p-6">
+            <p className="text-amber-400 text-sm font-bold uppercase tracking-wider mb-2">Tournament Champion</p>
+            <p className="text-4xl font-black text-white">{state.gameOverWinner?.name}</p>
+            <p className="text-neutral-500 mt-2">{state.matchHistory.length} matches played</p>
+          </div>
+          <button 
+            onClick={() => router.push('/')}
+            className="px-10 py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition-colors text-lg"
+          >
+            Back to Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // LOBBY VIEW
   if (state.phase === 'lobby') {
     return (
       <div className="min-h-screen bg-neutral-950 text-white flex items-center justify-center p-4">
-        {/* Background */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
           <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-emerald-600/10 rounded-full blur-[128px]"></div>
           <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-amber-600/10 rounded-full blur-[128px]"></div>
@@ -98,7 +146,6 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
                   </span>
                 </div>
               ))}
-              {/* Empty slots */}
               {Array.from({ length: Math.max(0, 8 - state.players.length) }).map((_, i) => (
                 <div key={`empty-${i}`} className="flex items-center gap-3 border border-dashed border-neutral-800 p-3 rounded-xl opacity-50">
                   <div className="w-3 h-3 rounded-full bg-neutral-800"></div>
@@ -131,22 +178,48 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
 
       {/* Header Info */}
       <div className="p-4 flex justify-between items-center z-10">
-        <div className="flex gap-4">
+        <div className="flex gap-3 flex-wrap">
           <div className="bg-neutral-900/80 px-4 py-2 rounded-lg border border-neutral-800 text-sm">
             <span className="text-neutral-500">Room:</span> <span className="font-mono text-emerald-400">{state.gameId || resolvedParams.gameId}</span>
           </div>
+          {state.matchNumber > 0 && (
+            <div className="bg-amber-500/10 px-4 py-2 rounded-lg border border-amber-500/20 text-sm">
+              <span className="text-amber-400 font-bold">Match #{state.matchNumber}</span>
+            </div>
+          )}
           <div className="bg-neutral-900/80 px-4 py-2 rounded-lg border border-neutral-800 text-sm">
             <span className="text-neutral-500">Phase:</span> <span className="text-amber-400 uppercase tracking-wider">{state.phase}</span>
           </div>
-          <div className="bg-neutral-900/80 px-4 py-2 rounded-lg border border-neutral-800 text-sm">
-            <span className="text-neutral-500">Round:</span> <span className="text-neutral-200">{state.currentRound}</span>
-          </div>
+          {state.currentRound > 0 && (
+            <div className="bg-neutral-900/80 px-4 py-2 rounded-lg border border-neutral-800 text-sm">
+              <span className="text-neutral-500">Round:</span> <span className="text-neutral-200">{state.currentRound}/6</span>
+            </div>
+          )}
         </div>
+
+        {/* Spectator Badge */}
+        {isSpectator && (
+          <div className="bg-red-500/10 border border-red-500/20 px-4 py-2 rounded-lg text-sm text-red-400 font-bold flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+            SPECTATING
+          </div>
+        )}
       </div>
 
       {/* Main Game Area */}
-      <div className="flex-1 relative z-10 flex flex-col items-center justify-center p-8">
+      <div className="flex-1 relative z-10 flex items-center justify-center p-4 gap-4">
         
+        {/* Left Side — Player Stats */}
+        <div className="hidden lg:block flex-shrink-0">
+          <PlayerStats 
+            player={myPlayer}
+            currentBet={state.currentBet}
+            matchHistory={state.matchHistory}
+            players={state.players}
+            pots={state.pots}
+          />
+        </div>
+
         {/* The Poker Table */}
         <div className="relative w-full max-w-5xl h-[600px] bg-emerald-950 rounded-[200px] border-[16px] border-neutral-800 shadow-[inset_0_0_100px_rgba(0,0,0,0.8),0_20px_50px_rgba(0,0,0,0.5)] flex items-center justify-center">
           
@@ -154,11 +227,14 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
           <div className="absolute inset-4 rounded-[180px] border border-emerald-800/30"></div>
           
           {/* Center Area (Community Cards & Pot) */}
-          <div className="flex flex-col items-center gap-8">
-            <PotDisplay pots={state.pots} currentBet={state.currentBet} />
-            <div className="scale-90">
-              <CommunityCards cards={state.communityCards} />
-            </div>
+          <div className="flex flex-col items-center gap-6">
+            <PotDisplay 
+              pots={state.pots}
+              players={state.players}
+              matchNumber={state.matchNumber}
+              currentRound={state.currentRound}
+            />
+            <CommunityCards cards={state.communityCards} />
           </div>
 
           {/* Opponents (Positioned around table) */}
@@ -195,21 +271,44 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
       </div>
 
       {/* Controls Area */}
-      <BettingControls 
-        myChips={state.myChips}
-        actions={state.availableActions}
-        onBet={actions.placeBet}
-        onFold={actions.fold}
-        onForceShowdown={actions.forceShowdown}
-        onDrawCard={actions.drawCard}
-        onSkipDraw={actions.skipDraw}
+      {!isSpectator && (
+        <BettingControls 
+          myChips={state.myChips}
+          actions={state.availableActions}
+          onBet={actions.placeBet}
+          onFold={actions.fold}
+          onForceShowdown={actions.forceShowdown}
+          onAllIn={actions.allIn}
+          onDrawCard={actions.drawCard}
+          onSkipDraw={actions.skipDraw}
+        />
+      )}
+
+      {/* Spectator Controls */}
+      {isSpectator && state.phase !== 'finished' && (
+        <div className="bg-neutral-900 border-t border-neutral-800 p-4 sticky bottom-0 left-0 right-0 z-50">
+          <div className="max-w-4xl mx-auto text-center">
+            <p className="text-neutral-500 text-sm">You have no chips remaining. Watching the game...</p>
+          </div>
+        </div>
+      )}
+
+      {/* Match History Sidebar */}
+      <MatchHistory 
+        matches={state.matchHistory} 
+        isOpen={historyOpen} 
+        onToggle={() => setHistoryOpen(!historyOpen)} 
       />
 
       {/* Showdown Results Modal */}
       {state.phase === 'finished' && state.showdownResults && showResultsModal && (
         <ShowdownResults 
           results={state.showdownResults} 
-          onClose={() => setShowResultsModal(false)} 
+          onClose={() => setShowResultsModal(false)}
+          onNextMatch={() => {
+            setShowResultsModal(false);
+            actions.nextMatch();
+          }}
         />
       )}
     </div>

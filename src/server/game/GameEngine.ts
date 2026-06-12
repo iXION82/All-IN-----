@@ -6,7 +6,9 @@ import {
   ChipStack,
   INITIAL_CHIP_STACK,
   MAX_HAND_SIZE,
-  AvailableAction
+  AvailableAction,
+  MatchResult,
+  getChipTotal
 } from '../../types/game';
 import { Deck } from './Deck';
 import { ChipManager } from './ChipManager';
@@ -24,6 +26,13 @@ export class GameEngine {
   // Track which players have finished drawing (clicked 'Done')
   private drawDone: Set<string> = new Set();
 
+  // The final bet from the previous round (carries over as minimum)
+  private previousRoundBet: number = 0;
+
+  // Tournament tracking
+  private matchNumber: number = 0;
+  private matchHistory: MatchResult[] = [];
+
   constructor(gameId: string, emitEvent: (event: string, payload: any) => void) {
     this.emitEvent = emitEvent;
     this.state = {
@@ -34,6 +43,7 @@ export class GameEngine {
       deck: [],
       communityCards: [],
       pots: [],
+      chipPool: { green: 0, blue: 0, red: 0, black: 0 },
       currentRound: 0,
       currentBetAmount: 0,
       currentTurnIndex: -1,
@@ -46,6 +56,14 @@ export class GameEngine {
 
   public getState(): IGameState {
     return this.state;
+  }
+
+  public getMatchNumber(): number {
+    return this.matchNumber;
+  }
+
+  public getMatchHistory(): MatchResult[] {
+    return this.matchHistory;
   }
 
   // --- LOBBY PHASE ---
@@ -85,14 +103,57 @@ export class GameEngine {
         this.state.hostId = this.state.players[0].id;
       }
     } else {
-      // In-game disconnect
-      const p = this.getPlayer(playerId);
-      p.connected = false;
-      // If it's their turn, auto-fold
-      if (this.getCurrentTurnPlayer()?.id === playerId) {
-        this.fold(playerId);
+      // In-game disconnect — mark as disconnected but don't remove
+      const p = this.state.players.find(pl => pl.id === playerId);
+      if (p) {
+        p.connected = false;
+        // If it's their turn, auto-fold (only if not round 1 where folding is banned)
+        if (this.getCurrentTurnPlayer()?.id === playerId && this.state.currentRound > 1) {
+          this.fold(playerId);
+        }
       }
     }
+  }
+
+  /**
+   * Reconnect a player after a page refresh.
+   * Finds a disconnected player by name and swaps their socket ID.
+   * Returns the old player ID if successful, null otherwise.
+   */
+  public rejoinGame(newSocketId: string, playerName: string): string | null {
+    // Find a disconnected player with this name
+    const player = this.state.players.find(p => p.name === playerName && !p.connected);
+    if (!player) {
+      // Also try to find a connected player with the same name (duplicate tab)
+      const existing = this.state.players.find(p => p.name === playerName);
+      if (existing) {
+        // Already connected — swap ID anyway for the new socket
+        const oldId = existing.id;
+        existing.id = newSocketId;
+        existing.connected = true;
+
+        // Update turn order
+        this.state.turnOrder = this.state.turnOrder.map(id => id === oldId ? newSocketId : id);
+        if (this.state.hostId === oldId) this.state.hostId = newSocketId;
+
+        return oldId;
+      }
+      return null;
+    }
+
+    const oldId = player.id;
+    player.id = newSocketId;
+    player.connected = true;
+
+    // Update turn order references
+    this.state.turnOrder = this.state.turnOrder.map(id => id === oldId ? newSocketId : id);
+
+    // Update host if needed
+    if (this.state.hostId === oldId) {
+      this.state.hostId = newSocketId;
+    }
+
+    return oldId;
   }
 
   // --- GAME FLOW ---
@@ -137,7 +198,8 @@ export class GameEngine {
   private startBettingRound(round: number) {
     this.state.phase = 'betting';
     this.state.currentRound = round;
-    this.state.currentBetAmount = 0; // The target amount everyone must match
+    // Carry over the previous round's final bet as the minimum for this round
+    this.state.currentBetAmount = this.previousRoundBet;
     this.state.currentTurnIndex = 0;
 
     // Reset round bets
@@ -163,24 +225,32 @@ export class GameEngine {
     const betAmount = ChipManager.calculateBetAmount(chipsUsed);
     const newTotalRoundBet = p.roundBet + betAmount;
 
-    // Validation
-    if (newTotalRoundBet < this.state.currentBetAmount) {
-      // Must match current bet unless going all-in
+    // Round 1: free betting — no minimum to match, bet any amount > 0
+    // Round 2+: must match current bet unless going all-in
+    if (this.state.currentRound > 1 && newTotalRoundBet < this.state.currentBetAmount) {
       const totalChipsValue = p.chips.green*10 + p.chips.blue*25 + p.chips.red*50 + p.chips.black*100;
-      if (betAmount !== totalChipsValue) { // If not betting entire remaining stack
+      if (betAmount !== totalChipsValue) {
         throw new Error('Bet amount must match or exceed current active bet, unless going All-In');
       } else {
         p.allIn = true;
       }
     }
 
-    // Round 1 rule: no folding, must bet something
+    // Round 1 rule: must bet something
     if (this.state.currentRound === 1 && betAmount === 0) {
       throw new Error('Must bet > 0 in Round 1');
     }
 
     // Process chips
     p.chips = ChipManager.deductChips(p.chips, chipsUsed);
+    // Add bet chips to the pot's chip pool (normalize partial to full ChipStack)
+    const normalizedChips: ChipStack = {
+      green: chipsUsed.green || 0,
+      blue: chipsUsed.blue || 0,
+      red: chipsUsed.red || 0,
+      black: chipsUsed.black || 0,
+    };
+    this.state.chipPool = ChipManager.addChips(this.state.chipPool, normalizedChips);
     p.roundBet += betAmount;
     p.totalBet += betAmount;
 
@@ -225,10 +295,12 @@ export class GameEngine {
     
     const p = this.getPlayer(playerId);
     const betAmount = ChipManager.calculateBetAmount(chipsUsed);
-    const targetAmount = this.state.currentBetAmount * 2;
+    // Use the effective bet (current round or carried-over from last round)
+    const effectiveBet = Math.max(this.state.currentBetAmount, this.previousRoundBet);
+    const targetAmount = effectiveBet * 2;
 
-    if (this.state.currentBetAmount === 0) {
-       throw new Error('Cannot force showdown when current bet is 0');
+    if (effectiveBet === 0) {
+       throw new Error('Cannot force showdown when there is no active bet');
     }
 
     if (p.roundBet + betAmount !== targetAmount) {
@@ -237,6 +309,14 @@ export class GameEngine {
 
     // Process
     p.chips = ChipManager.deductChips(p.chips, chipsUsed);
+    // Add force-showdown chips to pool (normalize partial)
+    const normalizedChips: ChipStack = {
+      green: chipsUsed.green || 0,
+      blue: chipsUsed.blue || 0,
+      red: chipsUsed.red || 0,
+      black: chipsUsed.black || 0,
+    };
+    this.state.chipPool = ChipManager.addChips(this.state.chipPool, normalizedChips);
     p.roundBet += betAmount;
     p.totalBet += betAmount;
     
@@ -324,14 +404,18 @@ export class GameEngine {
       return false; 
     }
 
-    // 2. We've done a full pass. Let's check if anyone needs to call.
+    // 2. Round 1: free betting — round ends after one full pass (no matching required)
+    if (this.state.currentRound === 1) {
+      return true;
+    }
+
+    // 3. Round 2+: check if anyone needs to call.
     // A round is complete when all non-folded, non-all-in players have matching roundBets.
     const activePlayers = this.state.players.filter(p => !p.folded && !p.allIn);
     
     for (const p of activePlayers) {
       if (p.roundBet < this.state.currentBetAmount) {
         // Someone hasn't matched the bet. We need to do another orbit.
-        // Reset turn index to 0 and advance to first valid player.
         this.state.currentTurnIndex = 0;
         this.advanceTurnUntilValid();
         return false;
@@ -342,6 +426,9 @@ export class GameEngine {
   }
 
   private endBettingRound() {
+    // Save this round's final bet as the minimum for next round
+    this.previousRoundBet = this.state.currentBetAmount;
+
     // Check if only 1 person left (everyone else folded)
     const activePlayers = this.state.players.filter(p => !p.folded);
     if (activePlayers.length === 1) {
@@ -448,17 +535,117 @@ export class GameEngine {
   private awardPotsAndFinish(rankings: ReturnType<typeof Scoring.rankPlayers>) {
     const potAwards = PotManager.awardPots(this.state.pots, rankings.map(r => ({ playerId: r.playerId, rank: r.rank })));
     
-    // Add names to potAwards
+    // Group winnings by player (a player can win multiple pots)
+    const winningsByPlayer = new Map<string, number>();
+    const totalPotAmount = this.state.pots.reduce((sum, p) => sum + p.amount, 0);
+
     for (const award of potAwards) {
-      award.winnerName = this.getPlayer(award.winnerId).name;
-      // Transfer chips to winner (for persistence later)
-      const p = this.getPlayer(award.winnerId);
-      // Wait, chips awarded go to the total stack? The game is over, 
-      // but if we were to play multiple hands, we'd add it to their stack here.
+      const winner = this.getPlayer(award.winnerId);
+      award.winnerName = winner.name;
+      winningsByPlayer.set(award.winnerId, (winningsByPlayer.get(award.winnerId) || 0) + award.potAmount);
     }
 
+    // Distribute actual chips from chipPool to winners
+    if (winningsByPlayer.size === 1) {
+      // Single winner — give them the entire chip pool (exact chips)
+      const winnerId = winningsByPlayer.keys().next().value!;
+      const winner = this.getPlayer(winnerId);
+      winner.chips = ChipManager.addChips(winner.chips, this.state.chipPool);
+    } else {
+      // Multiple winners — distribute proportionally
+      for (const [playerId, amount] of winningsByPlayer) {
+        const winner = this.getPlayer(playerId);
+        const fraction = totalPotAmount > 0 ? amount / totalPotAmount : 0;
+        const share: ChipStack = {
+          green: Math.round(this.state.chipPool.green * fraction),
+          blue: Math.round(this.state.chipPool.blue * fraction),
+          red: Math.round(this.state.chipPool.red * fraction),
+          black: Math.round(this.state.chipPool.black * fraction),
+        };
+        winner.chips = ChipManager.addChips(winner.chips, share);
+      }
+    }
+
+    // Reset chip pool
+    this.state.chipPool = { green: 0, blue: 0, red: 0, black: 0 };
+
+    // Record match in history
+    this.matchHistory.push({
+      matchNumber: this.matchNumber,
+      potAwards,
+      rankings,
+      timestamp: Date.now(),
+    });
+
     this.state.phase = 'finished';
-    this.emitEvent('showdown_results', { rankings, potAwards });
+    this.emitEvent('showdown_results', { rankings, potAwards, matchNumber: this.matchNumber });
+  }
+
+  // --- NEXT MATCH (Tournament Loop) ---
+
+  public startNextMatch() {
+    // Check if game is over: only 1 player with chips remaining
+    const playersWithChips = this.state.players.filter(p =>
+      p.connected && getChipTotal(p.chips) > 0
+    );
+
+    if (playersWithChips.length <= 1) {
+      this.state.phase = 'game_over';
+      const winner = playersWithChips[0];
+      this.emitEvent('game_over_final', {
+        winnerId: winner?.id || null,
+        winnerName: winner?.name || 'No one',
+        matchHistory: this.matchHistory,
+      });
+      return;
+    }
+
+    // Start new match
+    this.matchNumber++;
+    this.state.deck = Deck.shuffle(Deck.create());
+    this.state.communityCards = [];
+    this.state.pots = [];
+    this.state.chipPool = { green: 0, blue: 0, red: 0, black: 0 };
+    this.state.currentRound = 0;
+    this.state.currentBetAmount = 0;
+    this.state.currentTurnIndex = -1;
+    this.state.forceShowdown = false;
+    this.state.actionHistory = [];
+    this.previousRoundBet = 0;
+    this.drawDone = new Set();
+
+    // Reset player match state, keep chips
+    for (const p of this.state.players) {
+      p.hand = [];
+      p.totalBet = 0;
+      p.roundBet = 0;
+      p.allIn = false;
+
+      // Players with no chips are spectators (auto-folded)
+      if (getChipTotal(p.chips) === 0 || !p.connected) {
+        p.folded = true;
+      } else {
+        p.folded = false;
+      }
+    }
+
+    // Update turn order (only players with chips)
+    this.state.turnOrder = this.state.players
+      .filter(p => !p.folded)
+      .map(p => p.id);
+
+    // Deal 1 card to active players
+    this.state.phase = 'dealing';
+    for (const p of this.state.players) {
+      if (!p.folded) {
+        const { drawn, remaining } = Deck.draw(this.state.deck, 1);
+        p.hand = drawn;
+        this.state.deck = remaining;
+      }
+    }
+
+    // Go to drawing phase
+    this.startDrawingPhase();
   }
 
   // --- UTILS ---
@@ -500,6 +687,7 @@ export class GameEngine {
     if (p.allIn) return [];
 
     const actions: AvailableAction[] = [];
+    const playerStack = p.chips.green*10 + p.chips.blue*25 + p.chips.red*50 + p.chips.black*100;
     const minAmountToCall = this.state.currentBetAmount - p.roundBet;
     
     // Fold
@@ -508,17 +696,26 @@ export class GameEngine {
     }
 
     // Bet / Call
+    // Round 1: no minimum to match (free betting)
+    // Round 2+: must match current bet
+    const minBet = this.state.currentRound === 1 ? 0 : Math.max(0, minAmountToCall);
     actions.push({ 
       type: 'bet', 
-      minAmount: minAmountToCall, 
-      maxAmount: p.chips.green*10 + p.chips.blue*25 + p.chips.red*50 + p.chips.black*100 
+      minAmount: minBet, 
+      maxAmount: playerStack 
     });
 
-    // Force Showdown
-    if (this.state.currentRound >= 3 && this.state.currentBetAmount > 0) {
-      const targetTotal = this.state.currentBetAmount * 2;
+    // All-In (always available if they have chips)
+    if (playerStack > 0) {
+      actions.push({ type: 'all_in' });
+    }
+
+    // Force Showdown (uses effective bet = max of current and previous round)
+    const effectiveBet = Math.max(this.state.currentBetAmount, this.previousRoundBet);
+    if (this.state.currentRound >= 3 && effectiveBet > 0) {
+      const targetTotal = effectiveBet * 2;
       const amountNeeded = targetTotal - p.roundBet;
-      if (amountNeeded > 0) {
+      if (amountNeeded > 0 && amountNeeded <= playerStack) {
          actions.push({ type: 'force_showdown', exactAmount: amountNeeded });
       }
     }

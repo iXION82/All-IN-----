@@ -28,13 +28,13 @@ export function PlayerSeat({ player, isMe, isCurrentTurn, myHand, position }: Pl
       <div className={`flex -space-x-12 ${isTop ? 'order-last mt-4' : 'mb-4'}`}>
         {isMe && myHand ? (
           myHand.map((card, idx) => (
-            <div key={idx} className="hover:-translate-y-4 transition-transform duration-200">
-              <Card card={card} />
+            <div key={`${card.rank}-${card.suit}-${idx}`} className="hover:-translate-y-4 transition-transform duration-200">
+              <Card card={card} dealDelay={idx * 120} />
             </div>
           ))
         ) : (
           Array.from({ length: player.cardCount }).map((_, idx) => (
-            <Card key={idx} faceDown className="scale-75 origin-bottom" />
+            <Card key={idx} faceDown dealDelay={idx * 100} className="scale-75 origin-bottom" />
           ))
         )}
       </div>

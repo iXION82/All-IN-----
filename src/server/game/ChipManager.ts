@@ -113,4 +113,39 @@ export class ChipManager {
     if (chips.black > 0) return CHIP_VALUES.black; // 100
     return 0; // All in / empty
   }
+
+  /**
+   * Converts a chip amount into a ChipStack using largest denominations first.
+   * Used when awarding pot winnings to a player.
+   */
+  static convertAmountToChips(amount: number): ChipStack {
+    let remaining = amount;
+    const chips: ChipStack = { green: 0, blue: 0, red: 0, black: 0 };
+    
+    chips.black = Math.floor(remaining / CHIP_VALUES.black);
+    remaining %= CHIP_VALUES.black;
+    chips.red = Math.floor(remaining / CHIP_VALUES.red);
+    remaining %= CHIP_VALUES.red;
+    chips.blue = Math.floor(remaining / CHIP_VALUES.blue);
+    remaining %= CHIP_VALUES.blue;
+    chips.green = Math.floor(remaining / CHIP_VALUES.green);
+    remaining %= CHIP_VALUES.green;
+    
+    // Remainder < 10 gets rounded up to 1 green chip
+    if (remaining > 0) chips.green += 1;
+    
+    return chips;
+  }
+
+  /**
+   * Adds two chip stacks together.
+   */
+  static addChips(current: ChipStack, addition: ChipStack): ChipStack {
+    return {
+      green: current.green + addition.green,
+      blue: current.blue + addition.blue,
+      red: current.red + addition.red,
+      black: current.black + addition.black,
+    };
+  }
 }

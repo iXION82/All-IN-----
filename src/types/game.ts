@@ -90,7 +90,8 @@ export type GamePhase =
   | 'community_reveal'
   | 'showdown'
   | 'tie_break'
-  | 'finished';
+  | 'finished'
+  | 'game_over';
 
 export interface GameState {
   gameId: string;
@@ -100,12 +101,13 @@ export interface GameState {
   deck: Card[];
   communityCards: Card[];
   pots: Pot[];
-  currentRound: number;       // 1, 2, 3, ...
-  currentBetAmount: number;   // the active bet players must match or exceed
-  currentTurnIndex: number;   // index into active (non-folded) players
-  turnOrder: string[];        // player IDs in turn order
+  chipPool: ChipStack;          // actual chip denominations in the pot
+  currentRound: number;         // 1, 2, 3, ...
+  currentBetAmount: number;     // the active bet players must match or exceed
+  currentTurnIndex: number;     // index into active (non-folded) players
+  turnOrder: string[];          // player IDs in turn order
   forceShowdown: boolean;
-  maxHandSize: number;        // 7
+  maxHandSize: number;          // 7
   actionHistory: GameAction[];
 }
 
@@ -162,6 +164,13 @@ export interface TieBreakRound {
   round: number;
   cards: { playerId: string; card: Card }[];
   eliminatedIds: string[];
+}
+
+export interface MatchResult {
+  matchNumber: number;
+  potAwards: PotAward[];
+  rankings: PlayerScore[];
+  timestamp: number;
 }
 
 // ---- Socket Event Types ----
@@ -221,6 +230,7 @@ export type AvailableAction =
   | { type: 'bet'; minAmount: number; maxAmount: number }
   | { type: 'fold' }
   | { type: 'force_showdown'; exactAmount: number }
+  | { type: 'all_in' }
   | { type: 'draw_card' }
   | { type: 'skip_draw' };
 
