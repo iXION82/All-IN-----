@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, use } from 'react';
+import { useEffect, useState, use, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useGame } from '../../../hooks/useGame';
 import { getSocket } from '../../../lib/socket';
@@ -11,6 +11,7 @@ import { BettingControls } from '../../../components/BettingControls';
 import { ShowdownResults } from '../../../components/ShowdownResults';
 import { MatchHistory } from '../../../components/MatchHistory';
 import { PlayerStats } from '../../../components/PlayerStats';
+import { HandSelection } from '../../../components/HandSelection';
 
 export default function GameRoom({ params }: { params: Promise<{ gameId: string }> }) {
   const resolvedParams = use(params);
@@ -21,6 +22,7 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
   const [hasJoined, setHasJoined] = useState(false);
   const [showResultsModal, setShowResultsModal] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
+
   const socket = getSocket();
 
   // Handle joining: only join if we arrived via "Join a Game" flow (has ?name= param)
@@ -47,8 +49,11 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
     if (state.showdownResults) setShowResultsModal(true);
   }, [state.showdownResults]);
 
+
+
   const myPlayer = state.players.find(p => p.id === socket?.id);
-  const isSpectator = myPlayer && myPlayer.chipTotal === 0 && state.phase !== 'lobby';
+  // Spectator = folded with 0 chips (started the match broke). All-in players still have totalBet > 0 and are NOT spectators.
+  const isSpectator = myPlayer && myPlayer.chipTotal === 0 && myPlayer.folded && state.phase !== 'lobby';
 
   // Loading state
   if (!state.isConnected) {
@@ -155,13 +160,19 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
             </div>
           </div>
 
-          <button
-            onClick={actions.startGame}
-            disabled={state.players.length < 2}
-            className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-4 rounded-xl transition-all shadow-lg shadow-emerald-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {state.players.length < 2 ? 'Waiting for more players...' : 'Start Game'}
-          </button>
+          {socket?.id === state.hostId ? (
+            <button
+              onClick={actions.startGame}
+              disabled={state.players.length < 2}
+              className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-4 rounded-xl transition-all shadow-lg shadow-emerald-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {state.players.length < 2 ? 'Waiting for more players...' : 'Start Game'}
+            </button>
+          ) : (
+            <div className="w-full bg-neutral-800 text-neutral-400 font-bold py-4 rounded-xl text-center border border-neutral-700">
+              Waiting for host to start the game...
+            </div>
+          )}
         </div>
       </div>
     );
@@ -175,6 +186,8 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
         <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-emerald-900/20 rounded-full blur-[120px]"></div>
         <div className="absolute bottom-0 right-1/4 w-[500px] h-[500px] bg-amber-900/20 rounded-full blur-[120px]"></div>
       </div>
+
+
 
       {/* Header Info */}
       <div className="p-4 flex justify-between items-center z-10">
@@ -210,7 +223,7 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
       <div className="flex-1 relative z-10 flex items-center justify-center p-4 gap-4">
         
         {/* Left Side — Player Stats */}
-        <div className="hidden lg:block flex-shrink-0">
+        <div className="hidden lg:block flex-shrink-0 -ml-8 mr-4">
           <PlayerStats 
             player={myPlayer}
             currentBet={state.currentBet}
@@ -219,6 +232,15 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
             pots={state.pots}
           />
         </div>
+
+        {/* Hand Selection Modal */}
+        {state.phase === 'hand_selection' && myPlayer && !myPlayer.folded && (
+          <HandSelection
+            communityCards={state.communityCards}
+            myHand={state.myHand}
+            onSubmit={actions.submitHandSelection}
+          />
+        )}
 
         {/* The Poker Table */}
         <div className="relative w-full max-w-5xl h-[600px] bg-emerald-950 rounded-[200px] border-[16px] border-neutral-800 shadow-[inset_0_0_100px_rgba(0,0,0,0.8),0_20px_50px_rgba(0,0,0,0.5)] flex items-center justify-center">
@@ -237,8 +259,11 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
             <CommunityCards cards={state.communityCards} />
           </div>
 
-          {/* Opponents (Positioned around table) */}
-          {state.players.filter(p => p.id !== socket?.id).map((player, idx, arr) => {
+          {/* Opponents (Positioned around table — hide spectators) */}
+          {state.players
+            .filter(p => p.id !== socket?.id)
+            .filter(p => !(p.chipTotal === 0 && p.folded && state.phase !== 'lobby'))
+            .map((player, idx, arr) => {
             const total = arr.length;
             const positions = getOpponentPositions(total);
             const pos = positions[idx] || positions[0];
@@ -249,14 +274,15 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
                   player={player} 
                   isMe={false} 
                   isCurrentTurn={state.currentTurnId === player.id} 
+                  foldedHand={state.foldedHands[player.id]}
                   position={pos.position}
                 />
               </div>
             );
           })}
 
-          {/* My Seat (Bottom Center) */}
-          {myPlayer && (
+          {/* My Seat (Bottom Center) — hide if spectating */}
+          {myPlayer && !isSpectator && (
             <div className="absolute -bottom-24 left-1/2 -translate-x-1/2">
               <PlayerSeat 
                 player={myPlayer} 
@@ -275,6 +301,8 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
         <BettingControls 
           myChips={state.myChips}
           actions={state.availableActions}
+          isMyTurn={state.currentTurnId === socket?.id || state.availableActions.length > 0}
+          phase={state.phase}
           onBet={actions.placeBet}
           onFold={actions.fold}
           onForceShowdown={actions.forceShowdown}
@@ -304,7 +332,6 @@ export default function GameRoom({ params }: { params: Promise<{ gameId: string 
       {state.phase === 'finished' && state.showdownResults && showResultsModal && (
         <ShowdownResults 
           results={state.showdownResults} 
-          onClose={() => setShowResultsModal(false)}
           onNextMatch={() => {
             setShowResultsModal(false);
             actions.nextMatch();

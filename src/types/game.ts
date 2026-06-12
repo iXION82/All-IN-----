@@ -88,6 +88,7 @@ export type GamePhase =
   | 'betting'
   | 'drawing'
   | 'community_reveal'
+  | 'hand_selection'
   | 'showdown'
   | 'tie_break'
   | 'finished'

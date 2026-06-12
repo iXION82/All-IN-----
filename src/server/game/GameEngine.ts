@@ -324,6 +324,7 @@ export class GameEngine {
     this.state.forceShowdown = true;
 
     this.recordAction('force_showdown', playerId, betAmount);
+    this.emitEvent('force_showdown_announced', { playerId, playerName: p.name });
 
     // End betting immediately and go to showdown
     this.goToShowdown();
@@ -436,6 +437,13 @@ export class GameEngine {
       return;
     }
 
+    // If all or all-but-one active players have 0 chips, no more betting possible → showdown
+    const playersWithChips = activePlayers.filter(p => ChipManager.calculateBetAmount(p.chips) > 0);
+    if (playersWithChips.length <= 1) {
+      this.goToShowdown();
+      return;
+    }
+
     // Force showdown or reached max rounds → showdown
     if (this.state.forceShowdown || this.state.currentRound >= MAX_ROUNDS) {
       this.goToShowdown();
@@ -469,28 +477,80 @@ export class GameEngine {
 
   // --- SHOWDOWN ---
 
+  // Track which players have submitted their community card selections
+  private handSelections: Map<string, number[]> = new Map(); // playerId -> indices of selected community cards
+
   public goToShowdown() {
-    this.state.phase = 'showdown';
-    
     // 1. Create pots
     this.state.pots = PotManager.createPots(this.state.players);
 
-    // 2. Calculate rankings
     const activePlayers = this.state.players.filter(p => !p.folded);
-    const rankings = Scoring.rankPlayers(activePlayers, this.state.communityCards);
 
-    // 3. Check for exact ties at the top rank for each pot
-    // The PotManager needs completely resolved ranks.
-    // If multiple players share rank 1, we must do a tie-break draw.
-    
+    // If only 1 player active (everyone folded) or no community cards, skip selection
+    if (activePlayers.length <= 1 || this.state.communityCards.length === 0) {
+      this.state.phase = 'showdown';
+      const rankings = Scoring.rankPlayers(activePlayers, this.state.communityCards);
+      this.awardPotsAndFinish(rankings);
+      return;
+    }
+
+    // Enter hand selection phase — players choose which community cards to use
+    this.state.phase = 'hand_selection';
+    this.handSelections = new Map();
+    this.emitEvent('hand_selection_start', {
+      communityCards: this.state.communityCards,
+      activePlayerIds: activePlayers.map(p => p.id),
+    });
+  }
+
+  /**
+   * Player submits which community card indices they want to use.
+   * selectedIndices: array of indices into this.state.communityCards (e.g. [0, 2] = use 1st and 3rd)
+   */
+  public submitHandSelection(playerId: string, selectedIndices: number[]) {
+    if (this.state.phase !== 'hand_selection') throw new Error('Not in hand selection phase');
+    const p = this.state.players.find(pl => pl.id === playerId && !pl.folded);
+    if (!p) throw new Error('Player not found or folded');
+    if (this.handSelections.has(playerId)) throw new Error('Already submitted selection');
+
+    // Validate indices
+    for (const idx of selectedIndices) {
+      if (idx < 0 || idx >= this.state.communityCards.length) {
+        throw new Error('Invalid community card index');
+      }
+    }
+
+    this.handSelections.set(playerId, selectedIndices);
+    this.emitEvent('hand_selection_submitted', { playerId, count: selectedIndices.length });
+
+    this.checkAllSelectionsIn();
+  }
+
+  private checkAllSelectionsIn() {
+    const activePlayers = this.state.players.filter(p => !p.folded);
+    if (this.handSelections.size < activePlayers.length) return;
+
+    // All players have submitted — score each player with their chosen community cards
+    this.state.phase = 'showdown';
+
+    // Build per-player community card subsets
+    const playerCommunityCards = new Map<string, Card[]>();
+    for (const p of activePlayers) {
+      const indices = this.handSelections.get(p.id) || [];
+      const selectedCards = indices.map(i => this.state.communityCards[i]);
+      playerCommunityCards.set(p.id, selectedCards);
+    }
+
+    // Score with individual selections
+    const rankings = Scoring.rankPlayersWithSelections(activePlayers, playerCommunityCards);
+
     const rank1Players = rankings.filter(r => r.rank === 1);
     if (rank1Players.length > 1) {
       this.state.phase = 'tie_break';
       this.emitEvent('tie_break_needed', { tiedPlayerIds: rank1Players.map(r => r.playerId) });
-      return; // Stop here, wait for `runTieBreakRound`
+      return;
     }
 
-    // No ties, award pots
     this.awardPotsAndFinish(rankings);
   }
 
@@ -613,6 +673,7 @@ export class GameEngine {
     this.state.actionHistory = [];
     this.previousRoundBet = 0;
     this.drawDone = new Set();
+    this.handSelections = new Map();
 
     // Reset player match state, keep chips
     for (const p of this.state.players) {

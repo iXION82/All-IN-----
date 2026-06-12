@@ -14,6 +14,7 @@ interface GameUIState {
   currentRound: number;
   currentBet: number;
   currentTurnId: string | null;
+  hostId: string | null;
   myHand: Card[];
   myChips: ChipStack | null;
   availableActions: AvailableAction[];
@@ -23,6 +24,8 @@ interface GameUIState {
   matchNumber: number;
   matchHistory: MatchResult[];
   gameOverWinner: { id: string; name: string } | null;
+  forceShowdownAnnouncement: { playerId: string; playerName: string } | null;
+  foldedHands: Record<string, Card[]>;
 }
 
 const initialState: GameUIState = {
@@ -35,6 +38,7 @@ const initialState: GameUIState = {
   currentRound: 0,
   currentBet: 0,
   currentTurnId: null,
+  hostId: null,
   myHand: [],
   myChips: null,
   availableActions: [],
@@ -44,6 +48,8 @@ const initialState: GameUIState = {
   matchNumber: 0,
   matchHistory: [],
   gameOverWinner: null,
+  forceShowdownAnnouncement: null,
+  foldedHands: {},
 };
 
 interface GameActions {
@@ -57,6 +63,7 @@ interface GameActions {
   allIn: () => void;
   drawCard: () => void;
   skipDraw: () => void;
+  submitHandSelection: (selectedIndices: number[]) => void;
   nextMatch: () => void;
 }
 
@@ -123,6 +130,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
     socket.on('tie_break_needed', onTieBreakNeeded);
     socket.on('game_over_final', onGameOverFinal);
     socket.on('rejoin_success', onRejoinSuccess);
+    socket.on('force_showdown_announced', (data: { playerId: string; playerName: string }) => {
+      setState(s => ({ ...s, forceShowdownAnnouncement: data }));
+      setTimeout(() => setState(s => ({ ...s, forceShowdownAnnouncement: null })), 2500);
+    });
 
     return () => {
       socket.off('connect', onConnect);
@@ -135,6 +146,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       socket.off('tie_break_needed', onTieBreakNeeded);
       socket.off('game_over_final', onGameOverFinal);
       socket.off('rejoin_success', onRejoinSuccess);
+      socket.off('force_showdown_announced');
     };
   }, []);
 
@@ -186,6 +198,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
     if (state.gameId) getSocket().emit('all_in', { gameId: state.gameId });
   }, [state.gameId]);
 
+  const submitHandSelection = useCallback((selectedIndices: number[]) => {
+    if (state.gameId) getSocket().emit('submit_hand_selection', { gameId: state.gameId, selectedIndices });
+  }, [state.gameId]);
+
   const nextMatch = useCallback(() => {
     if (state.gameId) getSocket().emit('next_match', { gameId: state.gameId });
   }, [state.gameId]);
@@ -203,6 +219,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       allIn,
       drawCard,
       skipDraw,
+      submitHandSelection,
       nextMatch,
     }
   };

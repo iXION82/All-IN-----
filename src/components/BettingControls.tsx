@@ -6,6 +6,8 @@ import { ChipStack as ChipStackType, AvailableAction, CHIP_VALUES } from '../typ
 interface BettingControlsProps {
   myChips: ChipStackType | null;
   actions: AvailableAction[];
+  isMyTurn: boolean;
+  phase: string;
   onBet: (amount: number, chips: Partial<ChipStackType>) => void;
   onFold: () => void;
   onForceShowdown: (chips: Partial<ChipStackType>) => void;
@@ -24,6 +26,8 @@ const CHIP_COLORS = {
 export function BettingControls({ 
   myChips, 
   actions, 
+  isMyTurn,
+  phase,
   onBet, 
   onFold, 
   onForceShowdown,
@@ -35,7 +39,11 @@ export function BettingControls({
   const [chipAnimating, setChipAnimating] = useState<string | null>(null);
   const [betSent, setBetSent] = useState(false);
   
-  if (!myChips || actions.length === 0) return null;
+  // Only hide completely during lobby, showdown, dealing, hand_selection, or if we have no chips info
+  if (!myChips) return null;
+  if (['lobby', 'dealing', 'hand_selection', 'showdown', 'tie_break', 'finished', 'game_over'].includes(phase)) return null;
+
+  const disabled = !isMyTurn || actions.length === 0;
 
   const currentSelectionValue = 
     (selectedChips.green || 0) * CHIP_VALUES.green +
@@ -111,11 +119,26 @@ export function BettingControls({
   };
 
   return (
-    <div className="bg-neutral-900/95 backdrop-blur-lg border-t border-neutral-800 p-4 sticky bottom-0 left-0 right-0 z-50">
-      <div className="max-w-4xl mx-auto flex flex-col md:flex-row gap-6 items-center justify-between">
+    <div className="bg-neutral-900/95 backdrop-blur-lg border-t border-neutral-800 p-4 sticky bottom-0 left-0 right-0 z-50 relative">
+      
+      {/* Waiting overlay */}
+      {disabled && (
+        <div className="absolute inset-0 bg-neutral-950/60 backdrop-blur-[2px] z-20 flex items-center justify-center rounded-t-lg">
+          <div className="flex items-center gap-3 bg-neutral-900/90 px-5 py-2.5 rounded-full border border-neutral-700/50">
+            <div className="flex gap-1">
+              <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-bounce" style={{ animationDelay: '0ms' }} />
+              <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-bounce" style={{ animationDelay: '150ms' }} />
+              <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-bounce" style={{ animationDelay: '300ms' }} />
+            </div>
+            <span className="text-sm text-neutral-400 font-medium">Waiting for your turn</span>
+          </div>
+        </div>
+      )}
+
+      <div className={`max-w-4xl mx-auto flex flex-col md:flex-row gap-6 items-center justify-between transition-opacity duration-300 ${disabled ? 'opacity-40 pointer-events-none' : ''}`}>
         
         {/* Draw Phase Controls */}
-        {(drawAction || skipDrawAction) ? (
+        {phase === 'drawing' ? (
           <div className="flex flex-col gap-3 w-full">
             <div className="text-center text-sm text-neutral-400">
               Build your hand before betting begins

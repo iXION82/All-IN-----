@@ -16,6 +16,14 @@ export function registerSocketHandlers(io: Server, socket: Socket) {
     const state = game.getState();
     const publicPlayers = state.players.map(createPublicPlayer);
     
+    // Collect hands of folded players to reveal
+    const foldedHands: Record<string, { suit: string; rank: string; value: number }[]> = {};
+    for (const player of state.players) {
+      if (player.folded && player.hand.length > 0) {
+        foldedHands[player.id] = player.hand;
+      }
+    }
+
     // Send public state to room
     io.to(gameId).emit('game_state_sync', {
       phase: state.phase,
@@ -25,8 +33,10 @@ export function registerSocketHandlers(io: Server, socket: Socket) {
       currentRound: state.currentRound,
       currentBet: state.currentBetAmount,
       currentTurnId: state.turnOrder[state.currentTurnIndex] || null,
+      hostId: state.hostId,
       matchNumber: game.getMatchNumber(),
       matchHistory: game.getMatchHistory(),
+      foldedHands,
     });
 
     // Send private info to each player
@@ -153,6 +163,10 @@ export function registerSocketHandlers(io: Server, socket: Socket) {
   
   socket.on('admin_end_draw_phase', ({ gameId }) => {
     handleAction(gameId, (game) => game.endDrawPhase());
+  });
+
+  socket.on('submit_hand_selection', ({ gameId, selectedIndices }) => {
+    handleAction(gameId, (game) => game.submitHandSelection(socket.id, selectedIndices));
   });
 
   socket.on('next_match', ({ gameId }) => {

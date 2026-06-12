@@ -168,4 +168,61 @@ export class Scoring {
 
     return ranked;
   }
+
+  /**
+   * Like rankPlayers, but each player has their own selected subset of community cards.
+   */
+  static rankPlayersWithSelections(
+    players: { id: string; name: string; hand: Card[] }[],
+    playerCommunityCards: Map<string, Card[]>
+  ) {
+    const scores = players.map(p => {
+      const communityCards = playerCommunityCards.get(p.id) || [];
+      const rawScore = this.calculateRawScore(p.hand);
+      const { finalScore, matchedCards, reduction } = this.applyCommunityReductions(p.hand, communityCards);
+      const effectiveCardCount = p.hand.length + matchedCards.length;
+      const sumOfSquares = this.calculateSumOfSquares(p.hand);
+
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        hand: p.hand,
+        rawScore,
+        matchedCommunityCards: matchedCards,
+        reduction,
+        finalScore,
+        distanceFrom11: Math.abs(finalScore - TARGET_SCORE),
+        effectiveCardCount,
+        sumOfSquares,
+      };
+    });
+
+    scores.sort((a, b) => {
+      if (a.distanceFrom11 !== b.distanceFrom11) return a.distanceFrom11 - b.distanceFrom11;
+      if (a.finalScore !== b.finalScore) return a.finalScore - b.finalScore;
+      if (a.effectiveCardCount !== b.effectiveCardCount) return b.effectiveCardCount - a.effectiveCardCount;
+      if (a.sumOfSquares !== b.sumOfSquares) return a.sumOfSquares - b.sumOfSquares;
+      return 0;
+    });
+
+    const ranked = scores.map(s => ({ ...s, rank: 0 }));
+    if (ranked.length === 0) return ranked;
+
+    let currentRank = 1;
+    ranked[0].rank = 1;
+
+    for (let i = 1; i < ranked.length; i++) {
+      const prev = ranked[i - 1];
+      const curr = ranked[i];
+      const isTied =
+        prev.distanceFrom11 === curr.distanceFrom11 &&
+        prev.finalScore === curr.finalScore &&
+        prev.effectiveCardCount === curr.effectiveCardCount &&
+        prev.sumOfSquares === curr.sumOfSquares;
+      if (!isTied) currentRank = i + 1;
+      curr.rank = currentRank;
+    }
+
+    return ranked;
+  }
 }
