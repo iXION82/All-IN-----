@@ -146,6 +146,8 @@ export function registerSocketHandlers(io: Server, socket: Socket) {
       const allChips = { ...player.chips };
       const totalAmount = allChips.green*10 + allChips.blue*25 + allChips.red*50 + allChips.black*100;
       game.placeBet(socket.id, totalAmount, allChips);
+      // Ensure allIn flag is set (placeBet only sets it when under-calling)
+      player.allIn = true;
     });
   });
 
